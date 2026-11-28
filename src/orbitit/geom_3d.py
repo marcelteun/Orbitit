@@ -42,6 +42,7 @@ import wx
 
 from OpenGL import GL
 
+from orbitit import colors as color_palette
 from orbitit import base, geom_2d, geomtypes, glue, indent, isometry, PS, rgb, Scenes3D
 
 
@@ -226,7 +227,11 @@ def read_off_file(fd, regen_edges=True, name=""):
                     if len_f >= 3:
                         fs.append(face)
                         if len(words) == len_f + 1:
-                            cols.append([0.8, 0.8, 0.8])
+                            cols.append(
+                                color_palette.STD_COLORS[
+                                    (len(fs) - 1) % len(color_palette.STD_COLORS)
+                                ]
+                            )
                         else:
                             if is_int(words[len_f + 1]):
                                 cols.append(
@@ -999,7 +1004,13 @@ class SimpleShape(base.Orbitit):
             False  # set to true if a scene contains more than 1 shape
         )
         if not colors or not colors[0]:
-            colors = ([rgb.gray95[:]], [])
+            if fs:
+                colors = (
+                    color_palette.STD_COLORS[:],
+                    [],
+                )
+            else:
+                colors = ([rgb.gray95[:]], [])
         self.zoom_factor = 1.0
         self.vertex_props = {"vs": vs, "ns": ns, "radius": -1.0}
         self.edge_props = {"es": es, "draw_edges": True}
