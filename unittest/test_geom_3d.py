@@ -1134,52 +1134,53 @@ class TestSimpleShape(unittest.TestCase):
             gl_color.call_args.args, (0.0, 1.0, 0.0, 128 / 255)
         )
 
-    def test_self_intersecting_faces_build_stencil_without_depth_order(self):
+    def test_self_intersecting_faces_use_nonzero_tessellation(self):
         shape = geom_3d.SimpleShape(
             vs=[
-                [0, 1, 0],
-                [-1, -1, 0],
-                [1, 0.2, 0],
-                [-1, 0.2, 0],
-                [1, -1, 0],
+                [
+                    math.cos(2 * math.pi * index / 5),
+                    math.sin(2 * math.pi * index / 5),
+                    0,
+                ]
+                for index in range(5)
             ],
             fs=[[0, 2, 4, 1, 3]],
         )
         shape.edge_props = {"draw_edges": False}
+        tess = object()
         with patch.object(geom_3d.GL, "glMultMatrixd"), patch.object(
-            geom_3d.GL, "glGetIntegerv", return_value=8
-        ), patch.object(
-            geom_3d.GL, "glDisable"
-        ) as gl_disable, patch.object(
-            geom_3d.GL, "glStencilOp"
-        ) as gl_stencil_op, patch.object(
             geom_3d.GL, "glColor"
-        ), patch.object(
-            geom_3d.GL, "glColorMask"
-        ), patch.object(
-            geom_3d.GL, "glDepthMask"
-        ), patch.object(
-            geom_3d.GL, "glEnable"
-        ), patch.object(
-            geom_3d.GL, "glClearStencil"
-        ), patch.object(
-            geom_3d.GL, "glClear"
-        ), patch.object(
-            geom_3d.GL, "glStencilFunc"
         ), patch.object(
             geom_3d, "gl_vertex_pointer"
         ), patch.object(
             geom_3d, "gl_normal_pointer"
         ), patch.object(
             geom_3d, "gl_draw_elements"
+        ), patch.object(
+            geom_3d.GLU, "gluNewTess", return_value=tess
+        ), patch.object(
+            geom_3d.GLU, "gluTessProperty"
+        ) as gl_tess_property, patch.object(
+            geom_3d.GLU, "gluTessCallback"
+        ), patch.object(
+            geom_3d.GLU, "gluTessBeginPolygon"
+        ), patch.object(
+            geom_3d.GLU, "gluTessBeginContour"
+        ), patch.object(
+            geom_3d.GLU, "gluTessVertex"
+        ), patch.object(
+            geom_3d.GLU, "gluTessEndContour"
+        ), patch.object(
+            geom_3d.GLU, "gluTessEndPolygon"
+        ), patch.object(
+            geom_3d.GLU, "gluDeleteTess"
         ):
             shape._gl_draw()
 
-        gl_disable.assert_any_call(geom_3d.GL.GL_DEPTH_TEST)
-        gl_stencil_op.assert_any_call(
-            geom_3d.GL.GL_KEEP,
-            geom_3d.GL.GL_KEEP,
-            geom_3d.GL.GL_INVERT,
+        gl_tess_property.assert_called_once_with(
+            tess,
+            geom_3d.GLU.GLU_TESS_WINDING_RULE,
+            geom_3d.GLU.GLU_TESS_WINDING_NONZERO,
         )
 
     def test_proper_edges(self):

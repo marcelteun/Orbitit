@@ -41,6 +41,7 @@ import math
 import wx
 
 from OpenGL import GL
+from OpenGL import GLU
 
 from orbitit import colors as color_palette
 from orbitit import base, geom_2d, geomtypes, glue, indent, isometry, PS, rgb, Scenes3D
@@ -78,6 +79,41 @@ def gl_normal_pointer(v):
 def gl_draw_elements(s, e):
     """Wrapper of GL.glDrawElementsui to disable pylint no-member issue."""
     return GL.glDrawElementsui(s, e)  # pylint: disable=no-member
+
+
+def _is_self_intersecting_face(vertices):
+    """Return whether a polygon has intersections between non-adjacent edges."""
+    face = Face(vertices)
+    return any(
+        isinstance(key, tuple)
+        and (key[1] - key[0]) not in (1, len(face) - 1)
+        for key in face.edge_intersections
+    )
+
+
+def _draw_tessellated_face(vertices):
+    """Draw a self-intersecting polygon using GLU's nonzero winding rule."""
+    tess = GLU.gluNewTess()
+    GLU.gluTessProperty(
+        tess,
+        GLU.GLU_TESS_WINDING_RULE,
+        GLU.GLU_TESS_WINDING_NONZERO,
+    )
+    GLU.gluTessCallback(tess, GLU.GLU_TESS_BEGIN, GL.glBegin)
+    GLU.gluTessCallback(tess, GLU.GLU_TESS_VERTEX, GL.glVertex3dv)
+    GLU.gluTessCallback(tess, GLU.GLU_TESS_END, GL.glEnd)
+    GLU.gluTessCallback(
+        tess,
+        GLU.GLU_TESS_COMBINE,
+        lambda coords, _vertex_data, _weights: list(coords),
+    )
+    GLU.gluTessBeginPolygon(tess, None)
+    GLU.gluTessBeginContour(tess)
+    for vertex in vertices:
+        GLU.gluTessVertex(tess, vertex, vertex)
+    GLU.gluTessEndContour(tess)
+    GLU.gluTessEndPolygon(tess)
+    GLU.gluDeleteTess(tess)
 
 
 def _color_to_gl(color):
@@ -2318,6 +2354,10 @@ class SimpleShape(base.Orbitit):
             for col_idx in self.col_range:
                 GL.glColor(*_color_to_gl(self._shape_colors[0][col_idx]))
                 for face_idx in self.equal_colored_fs[col_idx]:
+                    face_vertices = [self.vs[index] for index in self.fs[face_idx]]
+                    if _is_self_intersecting_face(face_vertices):
+                        _draw_tessellated_face(face_vertices)
+                        continue
                     triangles = self.triangulated_faces_n_index[face_idx]
                     # Note triangles is a flat (ie 1D) array
                     if len(triangles) == 3:
