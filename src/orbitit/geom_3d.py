@@ -2332,6 +2332,7 @@ class SimpleShape(base.Orbitit):
                         # << TODO: end part that belongs to a GLinit
                         GL.glClear(GL.GL_STENCIL_BUFFER_BIT)
                         # use stecil buffer to triangulate.
+                        GL.glDisable(GL.GL_DEPTH_TEST)
                         GL.glColorMask(
                             GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE
                         )
@@ -2340,13 +2341,12 @@ class SimpleShape(base.Orbitit):
                         GL.glEnable(GL.GL_STENCIL_TEST)
                         # always pass stencil test
                         GL.glStencilFunc(GL.GL_ALWAYS, 1, 1)
-                        # stencil fail: don't care, never fails
-                        # z-fail: zero
-                        # both pass: invert stencil values
-                        GL.glStencilOp(GL.GL_KEEP, GL.GL_ZERO, GL.GL_INVERT)
+                        # Toggle parity for every triangle fragment, independent of depth order.
+                        GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_INVERT)
                         # Create triangulated stencil:
                         gl_draw_elements(GL.GL_TRIANGLES, triangles)
                         # Reset colour mask and depth settings.
+                        GL.glEnable(GL.GL_DEPTH_TEST)
                         GL.glDepthMask(GL.GL_TRUE)
                         GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
                         # Draw only where stencil equals 1 (masked to 1)

@@ -1134,6 +1134,54 @@ class TestSimpleShape(unittest.TestCase):
             gl_color.call_args.args, (0.0, 1.0, 0.0, 128 / 255)
         )
 
+    def test_self_intersecting_faces_build_stencil_without_depth_order(self):
+        shape = geom_3d.SimpleShape(
+            vs=[
+                [0, 1, 0],
+                [-1, -1, 0],
+                [1, 0.2, 0],
+                [-1, 0.2, 0],
+                [1, -1, 0],
+            ],
+            fs=[[0, 2, 4, 1, 3]],
+        )
+        shape.edge_props = {"draw_edges": False}
+        with patch.object(geom_3d.GL, "glMultMatrixd"), patch.object(
+            geom_3d.GL, "glGetIntegerv", return_value=8
+        ), patch.object(
+            geom_3d.GL, "glDisable"
+        ) as gl_disable, patch.object(
+            geom_3d.GL, "glStencilOp"
+        ) as gl_stencil_op, patch.object(
+            geom_3d.GL, "glColor"
+        ), patch.object(
+            geom_3d.GL, "glColorMask"
+        ), patch.object(
+            geom_3d.GL, "glDepthMask"
+        ), patch.object(
+            geom_3d.GL, "glEnable"
+        ), patch.object(
+            geom_3d.GL, "glClearStencil"
+        ), patch.object(
+            geom_3d.GL, "glClear"
+        ), patch.object(
+            geom_3d.GL, "glStencilFunc"
+        ), patch.object(
+            geom_3d, "gl_vertex_pointer"
+        ), patch.object(
+            geom_3d, "gl_normal_pointer"
+        ), patch.object(
+            geom_3d, "gl_draw_elements"
+        ):
+            shape._gl_draw()
+
+        gl_disable.assert_any_call(geom_3d.GL.GL_DEPTH_TEST)
+        gl_stencil_op.assert_any_call(
+            geom_3d.GL.GL_KEEP,
+            geom_3d.GL.GL_KEEP,
+            geom_3d.GL.GL_INVERT,
+        )
+
     def test_proper_edges(self):
         """Test the method check_proper_edges."""
         test_matrix = {
