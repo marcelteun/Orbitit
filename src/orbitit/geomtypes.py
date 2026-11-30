@@ -706,7 +706,7 @@ def _is_quat_pair(q):
     This is used for input parameter checking
     """
     return (
-        q is not None and
+        isinstance(q, (tuple, list)) and
         len(q) == 2 and isinstance(q[0], Quat) and isinstance(q[1], Quat)
     )
 
@@ -1269,6 +1269,10 @@ class HalfTurn3(Rot3):
     angle: ignored argument added to be compatible with Rot3
     """
     def __new__(cls, quat_pair=None, axis=None, angle=0):
+        if _is_quat_pair(quat_pair):
+            return Rot3.__new__(cls, quat_pair)
+        if quat_pair is not None and axis is None:
+            axis = quat_pair
         del quat_pair, angle
         assert axis is not None, "You must specify an axis"
         return Rot3.__new__(cls, axis=axis, angle=HALF_TURN)
@@ -1282,6 +1286,10 @@ class Rotx(Rot3):
     angle: named argument holding the rotation angle in radians
     """
     def __new__(cls, quat_pair=None, axis=None, angle=0):
+        if _is_quat_pair(quat_pair):
+            return Rot3.__new__(cls, quat_pair)
+        if quat_pair is not None:
+            angle = quat_pair
         del quat_pair, axis
         return Rot3.__new__(cls, axis=UX, angle=angle)
 
@@ -1294,6 +1302,10 @@ class Roty(Rot3):
     angle: named argument holding the rotation angle in radians
     """
     def __new__(cls, quat_pair=None, axis=None, angle=0):
+        if _is_quat_pair(quat_pair):
+            return Rot3.__new__(cls, quat_pair)
+        if quat_pair is not None:
+            angle = quat_pair
         del quat_pair, axis
         return Rot3.__new__(cls, axis=UY, angle=angle)
 
@@ -1306,6 +1318,10 @@ class Rotz(Rot3):
     angle: named argument holding the rotation angle in radians
     """
     def __new__(cls, quat_pair=None, axis=None, angle=0):
+        if _is_quat_pair(quat_pair):
+            return Rot3.__new__(cls, quat_pair)
+        if quat_pair is not None:
+            angle = quat_pair
         del quat_pair, axis
         return Rot3.__new__(cls, axis=UZ, angle=angle)
 

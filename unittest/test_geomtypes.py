@@ -24,15 +24,36 @@
 # Since these tests are quite straight forward tests, and thers is no gain to
 # split the methods and the file other than to shut up pylint:
 # pylint: disable=too-many-lines,too-many-statements,too-many-locals
+import copy
 import math
 import os
 import random
 import unittest
 
-from orbitit import geomtypes
+from orbitit import base, geomtypes
 
 
 DIR_PATH = os.path.dirname(os.path.realpath(__file__))
+
+
+class TestTransformCopy(unittest.TestCase):
+    """Test copying transform subclasses."""
+
+    def test_loaded_orbit_shape_can_be_copied(self):
+        shape = base.Orbitit.from_json_file(
+            os.path.join(
+                DIR_PATH,
+                "..",
+                "out",
+                "noble",
+                "Second_noble_kipravogrammic_hexecontahedron.json",
+            )
+        )
+        shape.apply_isoms()
+
+        copied_shape = copy.deepcopy(shape)
+
+        self.assertEqual(copied_shape.final_sym, shape.final_sym)
 os.makedirs(os.path.join(DIR_PATH, "output"), exist_ok=True)
 
 

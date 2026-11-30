@@ -52,6 +52,10 @@ class Orbit(list):  # pylint: disable=too-many-instance-attributes
         self.__hosp_cache = None
         self.index_covered = None
 
+    def __reduce__(self):
+        """Reconstruct the orbit with the constructor argument it requires."""
+        return (self.__class__, (list(self),))
+
     def __repr__(self):
         s = f"[{repr(self.final)}, {repr(self.stabiliser)}]"
         if __name__ != "__main__":
