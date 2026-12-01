@@ -892,14 +892,20 @@ class PolyhedronPropertiesWindow(wx.Frame):
 
     def _build_content(self):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
-        content_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        self.tree = wx.TreeCtrl(self.panel, style=wx.TR_HAS_BUTTONS | wx.TR_LINES_AT_ROOT)
+        self.splitter = wx.SplitterWindow(
+            self.panel,
+            style=wx.SP_LIVE_UPDATE,
+        )
+        self.splitter.SetMinimumPaneSize(220)
+        self.tree = wx.TreeCtrl(
+            self.splitter,
+            style=wx.TR_HAS_BUTTONS | wx.TR_LINES_AT_ROOT,
+        )
         self.tree.SetMinSize((260, -1))
         self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self.on_tree_selection)
         self.tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self.on_tree_item_right_click)
-        content_sizer.Add(self.tree, 0, wx.EXPAND | wx.ALL, 5)
 
-        properties_panel = wx.Panel(self.panel, wx.ID_ANY)
+        properties_panel = wx.Panel(self.splitter, wx.ID_ANY)
         properties_sizer = wx.BoxSizer(wx.VERTICAL)
         self.details = wx.TextCtrl(
             properties_panel,
@@ -966,8 +972,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
         properties_sizer.Add(buttons, 0, wx.ALIGN_RIGHT)
 
         properties_panel.SetSizer(properties_sizer)
-        content_sizer.Add(properties_panel, 1, wx.EXPAND | wx.ALL, 5)
-        main_sizer.Add(content_sizer, 1, wx.EXPAND)
+        self.splitter.SplitVertically(self.tree, properties_panel, 280)
+        main_sizer.Add(self.splitter, 1, wx.EXPAND | wx.ALL, 5)
         self.panel.SetSizer(main_sizer)
         self._populate_tree()
         first_leaf = self._first_leaf(self._working_shape)
