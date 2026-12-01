@@ -41,6 +41,7 @@ from orbitit import (
     geom_gui,
     geomtypes,
     polyhedron_properties,
+    symmetry_properties,
     wx_colors,
 )
 
@@ -904,6 +905,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.tree.SetMinSize((260, -1))
         self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self.on_tree_selection)
         self.tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self.on_tree_item_right_click)
+        self.tree.Bind(wx.EVT_TREE_ITEM_GETTOOLTIP, self._clear_tree_item_tooltip)
 
         properties_panel = wx.Panel(self.splitter, wx.ID_ANY)
         properties_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -1035,6 +1037,46 @@ class PolyhedronPropertiesWindow(wx.Frame):
             return None
         return int(item.GetID())
 
+    def _right_clicked_item(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            return item
+        item, _ = self.tree.HitTest(event.GetPoint())
+        return item
+
+    def _tree_path(self, item):
+        """Return the compound path represented by a tree item."""
+        path = []
+        current = item
+        while current and current.IsOk():
+            parent = self.tree.GetItemParent(current)
+            if not parent or not parent.IsOk():
+                break
+            child, cookie = self.tree.GetFirstChild(parent)
+            index = 0
+            while child and child.IsOk():
+                if int(child.GetID()) == int(current.GetID()):
+                    path.insert(0, index)
+                    break
+                child, cookie = self.tree.GetNextChild(parent, cookie)
+                index += 1
+            current = parent
+        return tuple(path)
+
+    def _shape_at_path(self, path):
+        shape = self._working_shape
+        for index in path:
+            if not isinstance(shape, geom_3d.CompoundShape):
+                return None
+            if index >= len(shape.shapes):
+                return None
+            shape = shape.shapes[index]
+        return shape
+
+    @staticmethod
+    def _clear_tree_item_tooltip(event):
+        event.SetToolTip("")
+
     def _selected_shape(self):
         item = self.tree.GetSelection()
         key = self._tree_item_key(item)
@@ -1043,17 +1085,15 @@ class PolyhedronPropertiesWindow(wx.Frame):
     @staticmethod
     def _can_merge_leaf_shapes(shape, path):
         return (
-            bool(path)
-            and isinstance(shape, geom_3d.CompoundShape)
+            isinstance(shape, geom_3d.CompoundShape)
             and bool(shape.shapes)
             and all(isinstance(child, geom_3d.SimpleShape) for child in shape.shapes)
         )
 
     def on_tree_item_right_click(self, event):
-        item = event.GetItem()
-        key = self._tree_item_key(item)
-        shape = self._node_shapes.get(key)
-        path = self._node_paths.get(key, ())
+        item = self._right_clicked_item(event)
+        path = self._tree_path(item)
+        shape = self._shape_at_path(path)
         if not self._can_merge_leaf_shapes(shape, path):
             return
 
@@ -1143,6 +1183,15 @@ class PolyhedronPropertiesWindow(wx.Frame):
             lines.extend(["Invalid geometry:"] + list(analysis.malformed_faces))
         elif analysis.degenerate:
             lines.append("Degenerate geometry: no non-zero enclosed volume")
+        symmetry = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+        lines.append("")
+        lines.extend(symmetry[0].format("Vertex symmetry (all vertices)"))
+        if analysis.unused_vertices:
+            lines.extend(symmetry[1].format("Vertex symmetry (used vertices)"))
+        lines.extend(symmetry[2].format("Face symmetry"))
         for index, shell in enumerate(analysis.shells, start=1):
             if shell.euler_characteristic is not None:
                 lines.append(

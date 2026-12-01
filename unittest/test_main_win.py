@@ -33,14 +33,14 @@ class TestFrontFaceIsClockwise(unittest.TestCase):
 class TestPolyhedronPropertiesTree(unittest.TestCase):
     """Test stable tree-node lookup keys."""
 
-    def test_only_non_root_compounds_of_simple_shapes_can_be_merged(self):
+    def test_compounds_of_simple_shapes_can_be_merged_including_root(self):
         leaf = geom_3d.SimpleShape(
             [geomtypes.Vec3([0, 0, 0])],
             [],
         )
         compound = geom_3d.CompoundShape([leaf])
 
-        self.assertFalse(
+        self.assertTrue(
             main_win.PolyhedronPropertiesWindow._can_merge_leaf_shapes(
                 compound,
                 (),
@@ -93,12 +93,82 @@ class TestPolyhedronPropertiesTree(unittest.TestCase):
         self.assertEqual(len(merged.fs), 2)
         window._refresh_selected.assert_called_once_with((0,))
 
+    def test_merging_root_leaf_shapes_replaces_root(self):
+        first = geom_3d.SimpleShape(
+            [
+                geomtypes.Vec3([0, 0, 0]),
+                geomtypes.Vec3([1, 0, 0]),
+                geomtypes.Vec3([0, 1, 0]),
+            ],
+            [[0, 1, 2]],
+        )
+        second = geom_3d.SimpleShape(
+            [
+                geomtypes.Vec3([0, 0, 1]),
+                geomtypes.Vec3([1, 0, 1]),
+                geomtypes.Vec3([0, 1, 1]),
+            ],
+            [[0, 1, 2]],
+        )
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        window._working_shape = geom_3d.CompoundShape([first, second])
+        window._set_canvas_shape = Mock()
+        window._refresh_selected = Mock()
+
+        window._merge_compound_leaves(())
+
+        self.assertIsInstance(window._working_shape, geom_3d.SimpleShape)
+        self.assertEqual(len(window._working_shape.vs), 6)
+        window._refresh_selected.assert_called_once_with(())
+
     def test_tree_item_key_uses_integer_native_id(self):
         item = Mock()
         item.IsOk.return_value = True
         item.GetID.return_value = 123
 
         self.assertEqual(main_win.PolyhedronPropertiesWindow._tree_item_key(item), 123)
+
+    def test_right_click_uses_hit_test_when_event_item_is_invalid(self):
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        item = Mock()
+        item.IsOk.return_value = True
+        event = Mock()
+        event.GetItem.return_value = Mock(IsOk=Mock(return_value=False))
+        event.GetPoint.return_value = (10, 20)
+        window.tree = Mock()
+        window.tree.HitTest.return_value = (item, 0)
+
+        self.assertIs(window._right_clicked_item(event), item)
+        window.tree.HitTest.assert_called_once_with((10, 20))
+
+    def test_tree_path_is_derived_from_hierarchy(self):
+        class TreeItem:
+            def __init__(self, item_id):
+                self.item_id = item_id
+
+            def IsOk(self):
+                return True
+
+            def GetID(self):
+                return self.item_id
+
+        root = TreeItem(1)
+        first = TreeItem(2)
+        second = TreeItem(3)
+        tree = Mock()
+        tree.GetItemParent.side_effect = lambda item: root if item is first else None
+        tree.GetFirstChild.return_value = (first, 0)
+        tree.GetNextChild.return_value = (second, 0)
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        window.tree = tree
+
+        self.assertEqual(window._tree_path(first), (0,))
 
     def test_cancel_unconfirmed_restores_once(self):
         window = main_win.PolyhedronPropertiesWindow.__new__(

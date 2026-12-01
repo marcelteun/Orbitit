@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from threading import Event
 
-from orbitit import geom_3d, geomtypes, polyhedron_properties
+from orbitit import base, geom_3d, geomtypes, polyhedron_properties
+from orbitit import symmetry_properties
 
 
 def _tetrahedron():
@@ -28,6 +29,58 @@ class TestAnalyzeShape(unittest.TestCase):
         self.assertTrue(analysis.exact_two_edges)
         self.assertTrue(analysis.geometric_closed)
         self.assertEqual(analysis.shells[0].euler_characteristic, 2)
+
+    def test_tetrahedron_reports_geometric_symmetry(self):
+        result = symmetry_properties.analyze_symmetry(
+            _tetrahedron(),
+            polyhedron_properties.default_tolerance(_tetrahedron()),
+        )
+
+        self.assertEqual(result[0].name, "S4A4")
+        self.assertEqual(result[0].order, 24)
+        self.assertEqual(result[2].order, 24)
+
+    def test_cube_reports_full_octahedral_symmetry(self):
+        with (Path(__file__).parent.parent / "out" / "cube_by_squares.off").open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+
+        self.assertEqual(result[0].name, "S4xI")
+        self.assertEqual(result[0].order, 48)
+
+    def test_noble_fixture_reports_icosahedral_vertex_symmetry(self):
+        shape = base.Orbitit.from_json_file(
+            Path(__file__).parent.parent
+            / "out"
+            / "noble"
+            / "Second_noble_kipravogrammic_hexecontahedron.json"
+        )
+        shape.apply_isoms()
+        shape = shape.simple_shape
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+
+        self.assertEqual(result[0].name, "A5")
+        self.assertEqual(result[0].order, 60)
+
+    def test_unused_vertex_is_reported_separately_from_used_vertices(self):
+        shape = _tetrahedron()
+        shape.vs.append(geomtypes.Vec3([10, 11, 12]))
+
+        all_vertices, used_vertices, _ = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+
+        self.assertEqual(all_vertices.name, "E")
+        self.assertEqual(used_vertices.name, "S4A4")
 
     def test_duplicate_indices_keep_indexed_edges_distinct(self):
         shape = _tetrahedron()
