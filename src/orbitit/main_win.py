@@ -908,6 +908,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.tree.Bind(wx.EVT_TREE_ITEM_GETTOOLTIP, self._clear_tree_item_tooltip)
 
         properties_panel = wx.Panel(self.splitter, wx.ID_ANY)
+        self.properties_panel = properties_panel
         properties_sizer = wx.BoxSizer(wx.VERTICAL)
         self.details = wx.TextCtrl(
             properties_panel,
@@ -981,6 +982,11 @@ class PolyhedronPropertiesWindow(wx.Frame):
                 f"{polyhedron_properties.default_tolerance(first_leaf):.1e}"
             )
         self.Show(True)
+
+    def _layout_properties(self):
+        self.properties_panel.Layout()
+        self.splitter.Layout()
+        self.panel.Layout()
 
     def _set_canvas_shape(self, shape):
         self.canvas.shape = shape
@@ -1079,8 +1085,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
 
     def _selected_shape(self):
         item = self.tree.GetSelection()
-        key = self._tree_item_key(item)
-        return item, self._node_shapes.get(key), self._node_paths.get(key, ())
+        path = self._tree_path(item)
+        return item, self._shape_at_path(path), path
 
     @staticmethod
     def _can_merge_leaf_shapes(shape, path):
@@ -1364,7 +1370,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
             self.repair_button.SetLabel("Try to repair")
             self.repair_button.Disable()
             self._retry_available = False
-        self.panel.Layout()
+        self._layout_properties()
 
     def _cancel_repair(self):
         cancel_event = getattr(self, "_repair_cancel_event", None)
@@ -1389,6 +1395,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
             for _ in range(index):
                 item = self.tree.GetNextSibling(item)
         self.tree.SelectItem(item)
+        self.on_tree_selection(None)
 
     def on_compare(self, event):
         if self._preview_base is None:
@@ -1411,7 +1418,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.repair_button.SetLabel("Try to repair")
         self._retry_available = False
         self.on_tree_selection(None)
-        self.panel.Layout()
+        self._layout_properties()
 
     def on_apply_preview(self, _event):
         if self._proposal_shape is None:
@@ -1427,7 +1434,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self._retry_available = False
         self._set_canvas_shape(self._working_shape)
         self._populate_tree()
-        self.panel.Layout()
+        self._layout_properties()
         self.on_tree_selection(None)
 
     def on_cancel(self, _event):

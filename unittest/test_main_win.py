@@ -170,6 +170,27 @@ class TestPolyhedronPropertiesTree(unittest.TestCase):
 
         self.assertEqual(window._tree_path(first), (0,))
 
+    def test_selected_shape_uses_current_root_after_root_merge(self):
+        root = Mock()
+        root.IsOk.return_value = True
+        root.GetID.return_value = 1
+        tree = Mock()
+        tree.GetSelection.return_value = root
+        tree.GetItemParent.return_value = Mock(IsOk=Mock(return_value=False))
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        window.tree = tree
+        window._working_shape = geom_3d.SimpleShape(
+            [geomtypes.Vec3([0, 0, 0])],
+            [],
+        )
+
+        _, shape, path = window._selected_shape()
+
+        self.assertIs(shape, window._working_shape)
+        self.assertEqual(path, ())
+
     def test_cancel_unconfirmed_restores_once(self):
         window = main_win.PolyhedronPropertiesWindow.__new__(
             main_win.PolyhedronPropertiesWindow
