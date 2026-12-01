@@ -973,7 +973,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         first_leaf = self._first_leaf(self._working_shape)
         if first_leaf is not None:
             self.tolerance.SetValue(
-                f"{polyhedron_properties.default_tolerance(first_leaf):.12g}"
+                f"{polyhedron_properties.default_tolerance(first_leaf):.1e}"
             )
         self.Show(True)
 
