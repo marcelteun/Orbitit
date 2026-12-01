@@ -27,14 +27,21 @@
 import copy
 import logging
 import math
-import wx
-import wx.lib.intctrl
-import wx.lib.colourselect
-import wx.lib.scrolledpanel as wx_panel
 
+import wx
+import wx.lib.colourselect
+import wx.lib.intctrl
+import wx.lib.scrolledpanel as wx_panel
 from OpenGL import GL
 
-from orbitit import geom_3d, geom_gui, geomtypes, Scenes3D, wx_colors
+from orbitit import (
+    Scenes3D,
+    geom_3d,
+    geom_gui,
+    geomtypes,
+    polyhedron_properties,
+    wx_colors,
+)
 
 
 def _front_face_is_clockwise():
@@ -855,6 +862,395 @@ class FacesWindow(wx.Frame):  # pylint: disable=too-few-public-methods
             if self._on_cancel:
                 self._on_cancel(self._original_shape)
             self._confirmed = True
+
+
+class PolyhedronPropertiesWindow(wx.Frame):
+    """Inspect and repair the currently displayed polyhedron."""
+
+    def __init__(self, canvas, *args, on_commit=None, on_cancel=None, **kwargs):
+        wx.Frame.__init__(self, *args, **kwargs)
+        self.canvas = canvas
+        self._on_commit = on_commit
+        self._on_cancel = on_cancel
+        self._original_shape = copy.deepcopy(canvas.shape)
+        self._working_shape = copy.deepcopy(canvas.shape)
+        self._preview_base = None
+        self._proposal_shape = None
+        self._confirmed = False
+        self._node_shapes = {}
+        self._node_paths = {}
+        self.panel = wx.Panel(self, wx.ID_ANY)
+        self._build_content()
+        self._set_canvas_shape(self._working_shape)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+
+    def _build_content(self):
+        main_sizer = wx.BoxSizer(wx.VERTICAL)
+        content_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        self.tree = wx.TreeCtrl(self.panel, style=wx.TR_HAS_BUTTONS | wx.TR_LINES_AT_ROOT)
+        self.tree.SetMinSize((260, -1))
+        self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self.on_tree_selection)
+        content_sizer.Add(self.tree, 0, wx.EXPAND | wx.ALL, 5)
+
+        properties_panel = wx.Panel(self.panel, wx.ID_ANY)
+        properties_sizer = wx.BoxSizer(wx.VERTICAL)
+        self.details = wx.TextCtrl(
+            properties_panel,
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
+        )
+        properties_sizer.Add(self.details, 1, wx.EXPAND | wx.BOTTOM, 5)
+
+        self.detail_pane = wx.CollapsiblePane(properties_panel, label="Repair details")
+        detail_panel = self.detail_pane.GetPane()
+        detail_sizer = wx.BoxSizer(wx.VERTICAL)
+        self.change_details = wx.TextCtrl(
+            detail_panel,
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
+        )
+        detail_sizer.Add(self.change_details, 1, wx.EXPAND)
+        detail_panel.SetSizer(detail_sizer)
+        self.detail_pane.Hide()
+        properties_sizer.Add(self.detail_pane, 0, wx.EXPAND | wx.BOTTOM, 5)
+
+        controls = wx.BoxSizer(wx.HORIZONTAL)
+        controls.Add(
+            wx.StaticText(properties_panel, label="Vertex merge tolerance:"),
+            0,
+            wx.ALIGN_CENTER,
+        )
+        self.tolerance = wx.TextCtrl(properties_panel, value="")
+        controls.Add(self.tolerance, 1, wx.LEFT, 5)
+        self.cleanup = wx.CheckBox(properties_panel, label="Remove unused vertices")
+        self.cleanup.SetValue(True)
+        controls.Add(self.cleanup, 0, wx.LEFT, 8)
+        properties_sizer.Add(controls, 0, wx.EXPAND | wx.BOTTOM, 5)
+
+        actions = wx.BoxSizer(wx.HORIZONTAL)
+        self.remove_unused_button = wx.Button(
+            properties_panel,
+            label="Remove unused vertices",
+        )
+        self.remove_unused_button.Bind(wx.EVT_BUTTON, self.on_remove_unused)
+        actions.Add(self.remove_unused_button, 0, wx.RIGHT, 5)
+        self.repair_button = wx.Button(properties_panel, label="Try to repair")
+        self.repair_button.Bind(wx.EVT_BUTTON, self.on_repair)
+        actions.Add(self.repair_button, 0, wx.RIGHT, 5)
+        self.compare = wx.CheckBox(properties_panel, label="Show original")
+        self.compare.Bind(wx.EVT_CHECKBOX, self.on_compare)
+        self.compare.Hide()
+        actions.Add(self.compare, 0, wx.ALIGN_CENTER)
+        properties_sizer.Add(actions, 0, wx.EXPAND | wx.BOTTOM, 5)
+
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.cancel_preview = wx.Button(properties_panel, label="Cancel preview")
+        self.cancel_preview.Bind(wx.EVT_BUTTON, self.on_cancel_preview)
+        self.cancel_preview.Hide()
+        buttons.Add(self.cancel_preview, 0, wx.RIGHT, 5)
+        self.apply_preview = wx.Button(properties_panel, label="Apply repair")
+        self.apply_preview.Bind(wx.EVT_BUTTON, self.on_apply_preview)
+        self.apply_preview.Hide()
+        buttons.Add(self.apply_preview, 0, wx.RIGHT, 5)
+        cancel = wx.Button(properties_panel, label="Cancel")
+        cancel.Bind(wx.EVT_BUTTON, self.on_cancel)
+        buttons.Add(cancel, 0, wx.RIGHT, 5)
+        done = wx.Button(properties_panel, label="Done")
+        done.Bind(wx.EVT_BUTTON, self.on_done)
+        buttons.Add(done, 0)
+        properties_sizer.Add(buttons, 0, wx.ALIGN_RIGHT)
+
+        properties_panel.SetSizer(properties_sizer)
+        content_sizer.Add(properties_panel, 1, wx.EXPAND | wx.ALL, 5)
+        main_sizer.Add(content_sizer, 1, wx.EXPAND)
+        self.panel.SetSizer(main_sizer)
+        self._populate_tree()
+        first_leaf = self._first_leaf(self._working_shape)
+        if first_leaf is not None:
+            self.tolerance.SetValue(
+                f"{polyhedron_properties.default_tolerance(first_leaf):.12g}"
+            )
+        self.Show(True)
+
+    def _set_canvas_shape(self, shape):
+        self.canvas.shape = shape
+        self.canvas.merge_needed = True
+        self.canvas.paint()
+
+    def _populate_tree(self):
+        self.tree.DeleteAllItems()
+        self._node_shapes.clear()
+        self._node_paths.clear()
+        root_label = self._shape_label(self._working_shape, "Current Shape")
+        if isinstance(self._working_shape, geom_3d.CompoundShape):
+            root_label = f"Compound: {root_label}"
+        root = self._add_tree_node(
+            self.tree.AddRoot(root_label),
+            self._working_shape,
+            (),
+        )
+        self.tree.SelectItem(root)
+        self.tree.Expand(root)
+
+    @staticmethod
+    def _shape_label(shape, fallback):
+        name = getattr(shape, "name", "") or fallback
+        return name
+
+    @staticmethod
+    def _first_leaf(shape):
+        if isinstance(shape, geom_3d.CompoundShape):
+            for child in shape.shapes:
+                leaf = PolyhedronPropertiesWindow._first_leaf(child)
+                if leaf is not None:
+                    return leaf
+            return None
+        return shape
+
+    def _add_tree_node(self, item, shape, path):
+        key = self._tree_item_key(item)
+        self._node_shapes[key] = shape
+        self._node_paths[key] = path
+        if isinstance(shape, geom_3d.CompoundShape):
+            for index, child in enumerate(shape.shapes):
+                label = self._shape_label(child, f"Part {index + 1}")
+                if isinstance(child, geom_3d.CompoundShape):
+                    label = f"Compound: {label}"
+                child_item = self.tree.AppendItem(item, label)
+                self._add_tree_node(child_item, child, path + (index,))
+        return item
+
+    @staticmethod
+    def _tree_item_key(item):
+        """Return a stable key for a wx tree item."""
+        if not item or not item.IsOk():
+            return None
+        return int(item.GetID())
+
+    def _selected_shape(self):
+        item = self.tree.GetSelection()
+        key = self._tree_item_key(item)
+        return item, self._node_shapes.get(key), self._node_paths.get(key, ())
+
+    def _replace_path(self, root, path, replacement):
+        if not path:
+            return replacement
+        parent = root
+        for index in path[:-1]:
+            parent = parent.shapes[index]
+        parent.shapes[path[-1]] = replacement
+        parent.merge_needed = True
+        return root
+
+    def _selected_leaf(self):
+        _, shape, path = self._selected_shape()
+        if isinstance(shape, geom_3d.CompoundShape):
+            return None, path
+        return shape, path
+
+    def _set_status(self, label, value):
+        if value is None:
+            result = "Indeterminate"
+        else:
+            result = "Yes" if value else "No"
+        return f"{label}: {result}"
+
+    def on_tree_selection(self, _event):
+        _, shape, _ = self._selected_shape()
+        if shape is None:
+            self.details.SetValue("No shape is selected.")
+            self.remove_unused_button.Disable()
+            self.repair_button.Disable()
+            return
+        if isinstance(shape, geom_3d.CompoundShape):
+            self.details.SetValue(
+                f"Compound\nChildren: {len(shape.shapes)}\n"
+                "Select a leaf shape to inspect its properties."
+            )
+            self.remove_unused_button.Disable()
+            self.repair_button.Disable()
+            return
+        analysis = polyhedron_properties.analyze_shape(shape)
+        lines = [
+            (
+                f"Vertices: {analysis.vertex_count} "
+                f"(referenced: {analysis.referenced_vertex_count})"
+            ),
+            f"Indexed edges: {analysis.edge_count}",
+            f"Faces: {analysis.face_count}",
+            self._set_status("Closed surface", analysis.geometric_closed),
+            self._set_status(
+                "Every indexed edge shared by exactly two faces",
+                analysis.exact_two_edges,
+            ),
+            f"Boundary edges: {analysis.boundary_edges}",
+            f"Over-shared edges: {analysis.over_shared_edges}",
+        ]
+        if analysis.malformed_faces:
+            lines.extend(["Invalid geometry:"] + list(analysis.malformed_faces))
+        elif analysis.degenerate:
+            lines.append("Degenerate geometry: no non-zero enclosed volume")
+        for index, shell in enumerate(analysis.shells, start=1):
+            if shell.euler_characteristic is not None:
+                lines.append(
+                    f"Shell {index} Euler characteristic: "
+                    f"{shell.euler_characteristic}"
+                )
+        self.details.SetValue("\n".join(lines))
+        self.remove_unused_button.Enable(bool(analysis.unused_vertices))
+        self.repair_button.Enable(analysis.repairable and not analysis.exact_two_edges)
+
+    def _read_tolerance(self, shape):
+        value = self.tolerance.GetValue().strip()
+        try:
+            tolerance = float(value)
+        except ValueError:
+            return None
+        if not math.isfinite(tolerance) or tolerance <= 0:
+            return None
+        return tolerance
+
+    def on_remove_unused(self, _event):
+        shape, path = self._selected_leaf()
+        if shape is None:
+            return
+        replacement = polyhedron_properties.remove_unused_vertices(shape)
+        self._working_shape = self._replace_path(self._working_shape, path, replacement)
+        self._set_canvas_shape(self._working_shape)
+        self._populate_tree()
+        self._refresh_selected(path)
+
+    def on_repair(self, _event):
+        shape, path = self._selected_leaf()
+        if shape is None:
+            self.details.SetValue(
+                "Compound shapes cannot be repaired as a whole. "
+                "Select a leaf shape."
+            )
+            return
+        tolerance = self._read_tolerance(shape)
+        if tolerance is None:
+            self.details.SetValue(
+                "Vertex merge tolerance must be a positive finite number."
+            )
+            return
+        proposal, timed_out = polyhedron_properties.repair_shape(
+            shape,
+            tolerance,
+            remove_unused=self.cleanup.GetValue(),
+        )
+        self._preview_base = copy.deepcopy(self._working_shape)
+        self._proposal_shape = self._replace_path(
+            copy.deepcopy(self._working_shape), path, proposal
+        )
+        self._set_canvas_shape(self._proposal_shape)
+        before = polyhedron_properties.analyze_shape(shape)
+        after = polyhedron_properties.analyze_shape(proposal)
+        timeout_text = " Search timed out; this is the best result found." if timed_out else ""
+        improvement = (
+            after.valid_edge_count > before.valid_edge_count
+            or after.boundary_edges < before.boundary_edges
+            or after.over_shared_edges < before.over_shared_edges
+        )
+        result_text = "" if improvement else " No improving repair found."
+        self.details.SetValue(
+            f"Repair proposal.{timeout_text}{result_text}\n"
+            f"Edges: {before.edge_count} -> {after.edge_count}\n"
+            f"Boundary edges: {before.boundary_edges} -> {after.boundary_edges}\n"
+            f"Over-shared edges: {before.over_shared_edges} -> "
+            f"{after.over_shared_edges}\n"
+            f"Vertices: {before.vertex_count} -> {after.vertex_count}"
+        )
+        changes = [
+            f"Vertex count: {before.vertex_count} -> {after.vertex_count}",
+            f"Indexed edge count: {before.edge_count} -> {after.edge_count}",
+        ]
+        for face_index, (old_face, new_face) in enumerate(
+            zip(shape.fs, proposal.fs), start=1
+        ):
+            if old_face != new_face:
+                changes.append(f"Face {face_index}: {old_face} -> {new_face}")
+        if len(proposal.fs) > len(shape.fs):
+            changes.append(f"Added faces: {len(proposal.fs) - len(shape.fs)}")
+        self.change_details.SetValue("\n".join(changes))
+        self.detail_pane.Show()
+        self.compare.Show()
+        self.cancel_preview.Show()
+        self.apply_preview.Show()
+        self.remove_unused_button.Disable()
+        self.repair_button.Disable()
+        self.panel.Layout()
+
+    def _refresh_selected(self, path):
+        self._populate_tree()
+        item = self.tree.GetRootItem()
+        for index in path:
+            item = self.tree.GetFirstChild(item)[0]
+            for _ in range(index):
+                item = self.tree.GetNextSibling(item)
+        self.tree.SelectItem(item)
+
+    def on_compare(self, event):
+        if self._preview_base is None:
+            return
+        self._set_canvas_shape(
+            self._preview_base if event.IsChecked() else self._proposal_shape
+        )
+
+    def on_cancel_preview(self, _event):
+        if self._preview_base is None:
+            return
+        self._set_canvas_shape(self._working_shape)
+        self._preview_base = None
+        self._proposal_shape = None
+        self.compare.SetValue(False)
+        self.compare.Hide()
+        self.detail_pane.Hide()
+        self.cancel_preview.Hide()
+        self.apply_preview.Hide()
+        self.on_tree_selection(None)
+        self.panel.Layout()
+
+    def on_apply_preview(self, _event):
+        if self._proposal_shape is None:
+            return
+        self._working_shape = self._proposal_shape
+        self._preview_base = None
+        self._proposal_shape = None
+        self.compare.Hide()
+        self.detail_pane.Hide()
+        self.cancel_preview.Hide()
+        self.apply_preview.Hide()
+        self._set_canvas_shape(self._working_shape)
+        self._populate_tree()
+        self.panel.Layout()
+        self.on_tree_selection(None)
+
+    def on_cancel(self, _event):
+        if self._on_cancel:
+            self._on_cancel(self._original_shape)
+        self._confirmed = True
+        self.Close()
+
+    def on_done(self, _event):
+        if self._proposal_shape is not None:
+            self._working_shape = self._proposal_shape
+            self._proposal_shape = None
+            self._preview_base = None
+        self._set_canvas_shape(self._working_shape)
+        if self._on_commit:
+            self._on_commit(self._original_shape)
+        self._confirmed = True
+        self.Close()
+
+    def cancel_unconfirmed(self):
+        """Restore the original shape if this editor was not confirmed."""
+        if not self._confirmed:
+            if self._on_cancel:
+                self._on_cancel(self._original_shape)
+            self._confirmed = True
+
+    def on_close(self, event):
+        self.cancel_unconfirmed()
+        event.Skip()
 
 
 class TransformWindow(wx.Frame):  # pylint: disable=too-many-instance-attributes

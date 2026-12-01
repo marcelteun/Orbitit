@@ -244,14 +244,17 @@ class MainWindow(
         self._col_settings_win = []
         self._face_settings_win = []
         self._transform_settings_win = []
+        self._polyhedron_properties_win = []
         self.win_to_close = [
             self._view_settings_win,
             self._col_settings_win,
             self._face_settings_win,
             self._transform_settings_win,
+            self._polyhedron_properties_win,
         ]
         self.scene = None
         self.panel = MainPanel(self, scene, shape, wx.ID_ANY)
+        self.polyhedron_properties_menu_item.Enable(shape is not None)
         if filename and (is_off_model(filename) or is_json_model(filename)):
             self.open_file(filename)
         self.Show(True)
@@ -316,6 +319,15 @@ class MainWindow(
     @transform_settings_win.setter
     def transform_settings_win(self, new_win):
         self._set_win("_transform_settings_win", new_win)
+
+    @property
+    def polyhedron_properties_win(self):
+        """Get the polyhedron properties window."""
+        return self._get_win("_polyhedron_properties_win")
+
+    @polyhedron_properties_win.setter
+    def polyhedron_properties_win(self, new_win):
+        self._set_win("_polyhedron_properties_win", new_win)
 
     def add_menu_bar(self):
         """Create and add a complete menu-bar"""
@@ -422,6 +434,15 @@ class MainWindow(
         self.Bind(wx.EVT_MENU, self.on_view_reset, id=menu_item.GetId())
         menu.Append(menu_item)
 
+        menu_item = wx.MenuItem(menu, wx.ID_ANY, text="&Polyhedron Properties")
+        self.Bind(
+            wx.EVT_MENU,
+            self.on_polyhedron_properties,
+            id=menu_item.GetId(),
+        )
+        menu.Append(menu_item)
+        self.polyhedron_properties_menu_item = menu_item
+
         menu.AppendSubMenu(self.create_scenes_main_menu(), "&Scene")
         return menu
 
@@ -519,6 +540,8 @@ class MainWindow(
             self.on_transform_win_closed(None)
         if self.view_settings_win:
             self.on_view_win_closed(None)
+        if self.polyhedron_properties_win:
+            self.on_polyhedron_properties_win_closed(None)
 
     def on_open(self, _):
         """Handle event '_' to open file"""
@@ -811,6 +834,26 @@ class MainWindow(
             self.transform_settings_win.SetFocus()
             self.transform_settings_win.Raise()
 
+    def on_polyhedron_properties(self, _event):
+        """Inspect and repair the currently displayed shape."""
+        if self.polyhedron_properties_win:
+            self.polyhedron_properties_win.SetFocus()
+            self.polyhedron_properties_win.Raise()
+            return
+        name = self.GetTitle() or "Current Shape"
+        self.polyhedron_properties_win = main_win.PolyhedronPropertiesWindow(
+            self.panel.canvas,
+            None,
+            wx.ID_ANY,
+            title=f"Polyhedron Properties — {name}",
+            on_commit=self.record_undo,
+            on_cancel=self.restore_edit,
+        )
+        self.polyhedron_properties_win.Bind(
+            wx.EVT_CLOSE,
+            self.on_polyhedron_properties_win_closed,
+        )
+
     def on_dome(self, event):
         """Handle event '_' to apply dome effect"""
         if self.dome1.GetId() == event.GetId():
@@ -819,6 +862,7 @@ class MainWindow(
             level = 2
         shape = self.panel.shape.get_dome(level)
         if shape is not None:
+            self.invalidate_windows()
             self.record_undo(self.panel.shape)
             self.panel.shape = shape
             self.SetTitle(f"Dome({self.GetTitle()})")
@@ -843,6 +887,7 @@ class MainWindow(
                 self,
             )
             return
+        self.invalidate_windows()
         self.record_undo(self.panel.shape)
         self.panel.shape = core
         self.SetTitle(f"Core({self.GetTitle()})")
@@ -868,6 +913,7 @@ class MainWindow(
                 self,
             )
             return
+        self.invalidate_windows()
         self.record_undo(self.panel.shape)
         self.panel.shape = projected_shape
         self.SetTitle(f"Sphere({self.GetTitle()})")
@@ -985,6 +1031,12 @@ class MainWindow(
         self.transform_settings_win.cancel_unconfirmed()
         self.transform_settings_win.Destroy()
         self.transform_settings_win = None
+
+    def on_polyhedron_properties_win_closed(self, _):
+        """Handle event that destroys the polyhedron properties window."""
+        self.polyhedron_properties_win.cancel_unconfirmed()
+        self.polyhedron_properties_win.Destroy()
+        self.polyhedron_properties_win = None
 
     def on_close(self, _):
         """Handle event '_' to close the main window"""

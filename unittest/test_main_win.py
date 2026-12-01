@@ -30,6 +30,32 @@ class TestFrontFaceIsClockwise(unittest.TestCase):
                 self.assertEqual(actual, expected)
 
 
+class TestPolyhedronPropertiesTree(unittest.TestCase):
+    """Test stable tree-node lookup keys."""
+
+    def test_tree_item_key_uses_integer_native_id(self):
+        item = Mock()
+        item.IsOk.return_value = True
+        item.GetID.return_value = 123
+
+        self.assertEqual(main_win.PolyhedronPropertiesWindow._tree_item_key(item), 123)
+
+    def test_cancel_unconfirmed_restores_once(self):
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        restored = []
+        window._confirmed = False
+        window._original_shape = object()
+        window._on_cancel = restored.append
+
+        window.cancel_unconfirmed()
+        window.cancel_unconfirmed()
+
+        self.assertEqual(restored, [window._original_shape])
+        self.assertTrue(window._confirmed)
+
+
 class TestFaceEdgeLengths(unittest.TestCase):
     """Test ordered edge lengths displayed in Face Settings."""
 
