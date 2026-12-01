@@ -85,20 +85,31 @@ def _distinct_colors(count, colors):
     ]
     result = [list(color) for color in colors]
     selected_lab = [_rgb_to_lab(color) for color in result]
-    while len(result) < count:
-        next_color, next_lab = max(
-            candidates,
-            key=lambda candidate: min(
-                sum(
-                    (channel - selected[channel_index]) ** 2
-                    for channel_index, channel in enumerate(candidate[1])
-                )
-                for selected in selected_lab
-            ),
+    nearest_distances = [
+        min(
+            sum(
+                (channel - selected[channel_index]) ** 2
+                for channel_index, channel in enumerate(lab)
+            )
+            for selected in selected_lab
         )
+        for _, lab in candidates
+    ]
+    while len(result) < count:
+        next_index = max(
+            range(len(candidates)),
+            key=nearest_distances.__getitem__,
+        )
+        next_color, next_lab = candidates.pop(next_index)
+        nearest_distances.pop(next_index)
         result.append(list(next_color))
         selected_lab.append(next_lab)
-        candidates.remove((next_color, next_lab))
+        for index, (_, candidate_lab) in enumerate(candidates):
+            distance = sum(
+                (channel - next_lab[channel_index]) ** 2
+                for channel_index, channel in enumerate(candidate_lab)
+            )
+            nearest_distances[index] = min(nearest_distances[index], distance)
     return result
 
 
