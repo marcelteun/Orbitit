@@ -33,6 +33,66 @@ class TestFrontFaceIsClockwise(unittest.TestCase):
 class TestPolyhedronPropertiesTree(unittest.TestCase):
     """Test stable tree-node lookup keys."""
 
+    def test_only_non_root_compounds_of_simple_shapes_can_be_merged(self):
+        leaf = geom_3d.SimpleShape(
+            [geomtypes.Vec3([0, 0, 0])],
+            [],
+        )
+        compound = geom_3d.CompoundShape([leaf])
+
+        self.assertFalse(
+            main_win.PolyhedronPropertiesWindow._can_merge_leaf_shapes(
+                compound,
+                (),
+            )
+        )
+        self.assertTrue(
+            main_win.PolyhedronPropertiesWindow._can_merge_leaf_shapes(
+                compound,
+                (0,),
+            )
+        )
+        self.assertFalse(
+            main_win.PolyhedronPropertiesWindow._can_merge_leaf_shapes(
+                geom_3d.CompoundShape([compound]),
+                (0,),
+            )
+        )
+
+    def test_merging_leaf_shapes_replaces_nested_compound(self):
+        first = geom_3d.SimpleShape(
+            [
+                geomtypes.Vec3([0, 0, 0]),
+                geomtypes.Vec3([1, 0, 0]),
+                geomtypes.Vec3([0, 1, 0]),
+            ],
+            [[0, 1, 2]],
+        )
+        second = geom_3d.SimpleShape(
+            [
+                geomtypes.Vec3([0, 0, 1]),
+                geomtypes.Vec3([1, 0, 1]),
+                geomtypes.Vec3([0, 1, 1]),
+            ],
+            [[0, 1, 2]],
+        )
+        window = main_win.PolyhedronPropertiesWindow.__new__(
+            main_win.PolyhedronPropertiesWindow
+        )
+        window._working_shape = geom_3d.CompoundShape(
+            [geom_3d.CompoundShape([first, second])]
+        )
+        window._set_canvas_shape = Mock()
+        window._refresh_selected = Mock()
+
+        window._merge_compound_leaves((0,))
+
+        merged = window._working_shape.shapes[0]
+        self.assertIsInstance(merged, geom_3d.SimpleShape)
+        self.assertEqual(len(merged.vs), 6)
+        self.assertEqual(len(merged.fs), 2)
+        window._refresh_selected.assert_called_once_with((0,))
+
     def test_tree_item_key_uses_integer_native_id(self):
         item = Mock()
         item.IsOk.return_value = True

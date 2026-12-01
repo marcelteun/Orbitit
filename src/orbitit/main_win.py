@@ -896,6 +896,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.tree = wx.TreeCtrl(self.panel, style=wx.TR_HAS_BUTTONS | wx.TR_LINES_AT_ROOT)
         self.tree.SetMinSize((260, -1))
         self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self.on_tree_selection)
+        self.tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self.on_tree_item_right_click)
         content_sizer.Add(self.tree, 0, wx.EXPAND | wx.ALL, 5)
 
         properties_panel = wx.Panel(self.panel, wx.ID_ANY)
@@ -1035,6 +1036,51 @@ class PolyhedronPropertiesWindow(wx.Frame):
         item = self.tree.GetSelection()
         key = self._tree_item_key(item)
         return item, self._node_shapes.get(key), self._node_paths.get(key, ())
+
+    @staticmethod
+    def _can_merge_leaf_shapes(shape, path):
+        return (
+            bool(path)
+            and isinstance(shape, geom_3d.CompoundShape)
+            and bool(shape.shapes)
+            and all(isinstance(child, geom_3d.SimpleShape) for child in shape.shapes)
+        )
+
+    def on_tree_item_right_click(self, event):
+        item = event.GetItem()
+        key = self._tree_item_key(item)
+        shape = self._node_shapes.get(key)
+        path = self._node_paths.get(key, ())
+        if not self._can_merge_leaf_shapes(shape, path):
+            return
+
+        self.tree.SelectItem(item)
+        menu = wx.Menu()
+        merge_item = menu.Append(wx.ID_ANY, "Merge leaf shapes")
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _event: self._merge_compound_leaves(path),
+            id=merge_item.GetId(),
+        )
+        self.PopupMenu(menu)
+        menu.Destroy()
+
+    def _merge_compound_leaves(self, path):
+        compound = self._working_shape
+        for index in path:
+            if not isinstance(compound, geom_3d.CompoundShape):
+                return
+            compound = compound.shapes[index]
+        if not self._can_merge_leaf_shapes(compound, path):
+            return
+        replacement = copy.deepcopy(compound.simple_shape)
+        self._working_shape = self._replace_path(
+            self._working_shape,
+            path,
+            replacement,
+        )
+        self._set_canvas_shape(self._working_shape)
+        self._refresh_selected(path)
 
     def _replace_path(self, root, path, replacement):
         if not path:
