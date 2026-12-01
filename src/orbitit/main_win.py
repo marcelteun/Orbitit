@@ -27,6 +27,7 @@
 import copy
 import logging
 import math
+import threading
 
 import wx
 import wx.lib.colourselect
@@ -876,6 +877,11 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self._working_shape = copy.deepcopy(canvas.shape)
         self._preview_base = None
         self._proposal_shape = None
+        self._repair_thread = None
+        self._repair_cancel_event = None
+        self._repair_generation = 0
+        self._retry_available = False
+        self._closing = False
         self._confirmed = False
         self._node_shapes = {}
         self._node_paths = {}
@@ -933,7 +939,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.remove_unused_button.Bind(wx.EVT_BUTTON, self.on_remove_unused)
         actions.Add(self.remove_unused_button, 0, wx.RIGHT, 5)
         self.repair_button = wx.Button(properties_panel, label="Try to repair")
-        self.repair_button.Bind(wx.EVT_BUTTON, self.on_repair)
+        self.repair_button.Bind(wx.EVT_BUTTON, self.on_repair_button)
         actions.Add(self.repair_button, 0, wx.RIGHT, 5)
         self.compare = wx.CheckBox(properties_panel, label="Show original")
         self.compare.Bind(wx.EVT_CHECKBOX, self.on_compare)
@@ -1118,7 +1124,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self._populate_tree()
         self._refresh_selected(path)
 
-    def on_repair(self, _event):
+    def on_repair(self, _event, time_limit=polyhedron_properties.DEFAULT_REPAIR_TIME_LIMIT):
         shape, path = self._selected_leaf()
         if shape is None:
             self.details.SetValue(
@@ -1132,11 +1138,92 @@ class PolyhedronPropertiesWindow(wx.Frame):
                 "Vertex merge tolerance must be a positive finite number."
             )
             return
+        self._start_repair(
+            shape,
+            path,
+            tolerance,
+            self.cleanup.GetValue(),
+            time_limit,
+        )
+
+    def _start_repair(
+        self,
+        shape,
+        path,
+        tolerance,
+        remove_unused,
+        time_limit,
+    ):
+        self._repair_generation += 1
+        generation = self._repair_generation
+        cancel_event = threading.Event()
+        self._repair_cancel_event = cancel_event
+        self._repair_thread = threading.Thread(
+            target=self._repair_worker,
+            args=(
+                shape,
+                path,
+                tolerance,
+                remove_unused,
+                time_limit,
+                generation,
+                cancel_event,
+            ),
+            daemon=True,
+        )
+        self.repair_button.SetLabel("Cancel")
+        self.repair_button.Enable()
+        self.remove_unused_button.Disable()
+        self.details.SetValue("Searching for a repair...")
+        self._repair_thread.start()
+
+    def _repair_worker(
+        self,
+        shape,
+        path,
+        tolerance,
+        remove_unused,
+        time_limit,
+        generation,
+        cancel_event,
+    ):
         proposal, timed_out = polyhedron_properties.repair_shape(
             shape,
             tolerance,
-            remove_unused=self.cleanup.GetValue(),
+            time_limit=time_limit,
+            remove_unused=remove_unused,
+            cancel_event=cancel_event,
+            progress_callback=lambda analysis: wx.CallAfter(
+                self._update_repair_status,
+                generation,
+                analysis,
+            ),
         )
+        wx.CallAfter(
+            self._finish_repair,
+            shape,
+            path,
+            proposal,
+            timed_out,
+            generation,
+        )
+
+    def _update_repair_status(self, generation, analysis):
+        if self._closing or generation != self._repair_generation:
+            return
+        self.details.SetValue(
+            "Searching for a repair...\n"
+            "Best result so far: "
+            f"{analysis.valid_edge_count} valid indexed edges, "
+            f"{analysis.boundary_edges} boundary edges, "
+            f"{analysis.over_shared_edges} over-shared edges."
+        )
+
+    def _finish_repair(self, shape, path, proposal, timed_out, generation):
+        if self._closing or generation != self._repair_generation:
+            return
+        self._repair_thread = None
+        self._repair_cancel_event = None
         self._preview_base = copy.deepcopy(self._working_shape)
         self._proposal_shape = self._replace_path(
             copy.deepcopy(self._working_shape), path, proposal
@@ -1176,8 +1263,30 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.cancel_preview.Show()
         self.apply_preview.Show()
         self.remove_unused_button.Disable()
-        self.repair_button.Disable()
+        if timed_out:
+            self.repair_button.SetLabel("Try again")
+            self.repair_button.Enable()
+            self._retry_available = True
+        else:
+            self.repair_button.SetLabel("Try to repair")
+            self.repair_button.Disable()
+            self._retry_available = False
         self.panel.Layout()
+
+    def _cancel_repair(self):
+        cancel_event = getattr(self, "_repair_cancel_event", None)
+        if cancel_event is not None:
+            cancel_event.set()
+
+    def on_repair_button(self, event):
+        if self._repair_thread is not None:
+            self._cancel_repair()
+            return
+        if self._retry_available:
+            self._retry_available = False
+            self.on_repair(event, time_limit=None)
+        else:
+            self.on_repair(event)
 
     def _refresh_selected(self, path):
         self._populate_tree()
@@ -1206,6 +1315,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.detail_pane.Hide()
         self.cancel_preview.Hide()
         self.apply_preview.Hide()
+        self.repair_button.SetLabel("Try to repair")
+        self._retry_available = False
         self.on_tree_selection(None)
         self.panel.Layout()
 
@@ -1219,6 +1330,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.detail_pane.Hide()
         self.cancel_preview.Hide()
         self.apply_preview.Hide()
+        self.repair_button.SetLabel("Try to repair")
+        self._retry_available = False
         self._set_canvas_shape(self._working_shape)
         self._populate_tree()
         self.panel.Layout()
@@ -1243,6 +1356,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
 
     def cancel_unconfirmed(self):
         """Restore the original shape if this editor was not confirmed."""
+        self._closing = True
+        self._cancel_repair()
         if not self._confirmed:
             if self._on_cancel:
                 self._on_cancel(self._original_shape)

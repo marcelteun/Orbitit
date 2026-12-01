@@ -361,6 +361,7 @@ def _repair_score(analysis):
         analysis.valid_edge_count,
         -analysis.boundary_edges - analysis.over_shared_edges,
         -len(analysis.unused_vertices),
+        -analysis.vertex_count,
     )
 
 
@@ -369,6 +370,8 @@ def repair_shape(
     tolerance,
     time_limit=DEFAULT_REPAIR_TIME_LIMIT,
     remove_unused=False,
+    cancel_event=None,
+    progress_callback=None,
 ):
     """Return a best-effort repaired copy and whether search timed out."""
     started = time.monotonic()
@@ -376,7 +379,10 @@ def repair_shape(
     current_analysis = analyze_shape(current)
     timed_out = False
     while True:
-        if time.monotonic() - started >= time_limit:
+        if cancel_event is not None and cancel_event.is_set():
+            timed_out = True
+            break
+        if time_limit is not None and time.monotonic() - started >= time_limit:
             timed_out = True
             break
         candidates = [
@@ -390,7 +396,10 @@ def repair_shape(
         best = None
         best_score = _repair_score(current_analysis)
         for first, second in candidates:
-            if time.monotonic() - started >= time_limit:
+            if cancel_event is not None and cancel_event.is_set():
+                timed_out = True
+                break
+            if time_limit is not None and time.monotonic() - started >= time_limit:
                 timed_out = True
                 break
             if first >= len(current.vs) or second >= len(current.vs):
@@ -404,6 +413,8 @@ def repair_shape(
             break
         _, _, current, _ = best
         current_analysis = analyze_shape(current)
+        if progress_callback is not None:
+            progress_callback(current_analysis)
 
     current = _split_over_shared_edges(current)
     if remove_unused:

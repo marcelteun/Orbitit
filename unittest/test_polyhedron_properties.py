@@ -1,6 +1,8 @@
 """Tests for polyhedron topology diagnostics and repair."""
 
 import unittest
+from pathlib import Path
+from threading import Event
 
 from orbitit import geom_3d, geomtypes, polyhedron_properties
 
@@ -102,4 +104,67 @@ class TestAnalyzeShape(unittest.TestCase):
         self.assertFalse(timed_out)
         self.assertTrue(analysis.exact_two_edges)
         self.assertEqual(analysis.unused_vertices, ())
+
+    def test_repair_cancellation_returns_best_result(self):
+        cancel_event = Event()
+        cancel_event.set()
+
+        repaired, timed_out = polyhedron_properties.repair_shape(
+            _tetrahedron(),
+            1e-5,
+            time_limit=60,
+            cancel_event=cancel_event,
+        )
+
+        self.assertTrue(timed_out)
+        self.assertEqual(repaired.fs, _tetrahedron().fs)
+
+    def test_repair_reports_improvements(self):
+        shape = _tetrahedron()
+        shape.vs.extend([geomtypes.Vec3(vertex) for vertex in shape.vs[:2]])
+        shape.fs[1] = [4, 3, 1]
+        shape.faces_updated()
+        progress = []
+
+        polyhedron_properties.repair_shape(
+            shape,
+            1e-5,
+            progress_callback=progress.append,
+        )
+
+        self.assertTrue(progress)
+        self.assertGreater(
+            progress[-1].valid_edge_count,
+            polyhedron_properties.analyze_shape(shape).valid_edge_count,
+        )
+
+    def test_repair_merges_loose_cube_vertices(self):
+        with (Path(__file__).parent.parent / "out" / "cube_by_loose_squares.off").open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        repaired, timed_out = polyhedron_properties.repair_shape(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+            time_limit=60,
+            remove_unused=True,
+        )
+        analysis = polyhedron_properties.analyze_shape(repaired)
+
+        self.assertFalse(timed_out)
+        self.assertEqual(analysis.vertex_count, 8)
+        self.assertTrue(analysis.exact_two_edges)
+        self.assertTrue(analysis.geometric_closed)
+
+    def test_repair_without_time_limit_still_supports_cancellation(self):
+        cancel_event = Event()
+        cancel_event.set()
+
+        _, timed_out = polyhedron_properties.repair_shape(
+            _tetrahedron(),
+            1e-5,
+            time_limit=None,
+            cancel_event=cancel_event,
+        )
+
+        self.assertTrue(timed_out)
 
