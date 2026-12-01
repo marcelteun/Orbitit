@@ -933,9 +933,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
         )
         self.tolerance = wx.TextCtrl(properties_panel, value="")
         controls.Add(self.tolerance, 1, wx.LEFT, 5)
-        self.cleanup = wx.CheckBox(properties_panel, label="Remove unused vertices")
-        self.cleanup.SetValue(True)
-        controls.Add(self.cleanup, 0, wx.LEFT, 8)
         properties_sizer.Add(controls, 0, wx.EXPAND | wx.BOTTOM, 5)
 
         actions = wx.BoxSizer(wx.HORIZONTAL)
@@ -1194,7 +1191,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
             shape,
             path,
             tolerance,
-            self.cleanup.GetValue(),
             time_limit,
         )
 
@@ -1203,7 +1199,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
         shape,
         path,
         tolerance,
-        remove_unused,
         time_limit,
     ):
         self._repair_generation += 1
@@ -1216,7 +1211,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
                 shape,
                 path,
                 tolerance,
-                remove_unused,
                 time_limit,
                 generation,
                 cancel_event,
@@ -1234,7 +1228,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
         shape,
         path,
         tolerance,
-        remove_unused,
         time_limit,
         generation,
         cancel_event,
@@ -1243,7 +1236,6 @@ class PolyhedronPropertiesWindow(wx.Frame):
             shape,
             tolerance,
             time_limit=time_limit,
-            remove_unused=remove_unused,
             cancel_event=cancel_event,
             progress_callback=lambda analysis: wx.CallAfter(
                 self._update_repair_status,
