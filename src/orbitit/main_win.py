@@ -1310,7 +1310,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.apply_preview.Show()
         self.remove_unused_button.Disable()
         if timed_out:
-            self.repair_button.SetLabel("Try again")
+            self.repair_button.SetLabel("Try again (no timeout)")
             self.repair_button.Enable()
             self._retry_available = True
         else:
