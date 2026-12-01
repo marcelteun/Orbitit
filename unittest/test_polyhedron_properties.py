@@ -105,6 +105,23 @@ class TestAnalyzeShape(unittest.TestCase):
         self.assertTrue(analysis.exact_two_edges)
         self.assertEqual(analysis.unused_vertices, ())
 
+    def test_bulk_vertex_merge_preserves_face_colors(self):
+        shape = _tetrahedron()
+        shape.vs.extend([geomtypes.Vec3(vertex) for vertex in shape.vs[:2]])
+        shape.fs[1] = [4, 3, 1]
+        shape.faces_updated()
+        colors = shape.shape_colors
+
+        repaired, timed_out = polyhedron_properties.repair_shape(
+            shape,
+            1e-5,
+            remove_unused=True,
+        )
+
+        self.assertFalse(timed_out)
+        self.assertTrue(polyhedron_properties.analyze_shape(repaired).exact_two_edges)
+        self.assertEqual(repaired.shape_colors, colors)
+
     def test_repair_cancellation_returns_best_result(self):
         cancel_event = Event()
         cancel_event.set()

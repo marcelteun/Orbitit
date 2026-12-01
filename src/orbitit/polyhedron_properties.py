@@ -325,6 +325,46 @@ def _remove_vertex_index(shape, removed):
     return result
 
 
+def _merge_close_vertices(shape, tolerance):
+    """Merge all vertices within tolerance in one topology update."""
+    mapping = _weld_vertices(shape.vs, tolerance)
+    groups = defaultdict(list)
+    for index, representative in enumerate(mapping):
+        groups[representative].append(index)
+    if len(groups) == len(shape.vs):
+        return copy.deepcopy(shape)
+
+    merged_vertices = []
+    remap = {}
+    for new_index, indices in enumerate(groups.values()):
+        vertex_type = shape.vs[indices[0]].__class__
+        merged_vertices.append(
+            vertex_type(
+                [
+                    sum(shape.vs[index][axis] for index in indices) / len(indices)
+                    for axis in range(3)
+                ]
+            )
+        )
+        remap.update({index: new_index for index in indices})
+
+    result = copy.deepcopy(shape)
+    result.vertex_props = {
+        "vs": merged_vertices,
+        "ns": (
+            [shape.ns[indices[0]] for indices in groups.values()]
+            if shape.ns
+            else []
+        ),
+    }
+    result.face_props = {
+        "fs": [[remap[vertex] for vertex in face] for face in shape.fs],
+        "colors": copy.deepcopy(shape.shape_colors),
+    }
+    result.regen_edges()
+    return result
+
+
 def _split_over_shared_edges(shape):
     """Duplicate endpoints so groups of four shared faces become two edges."""
     result = copy.deepcopy(shape)
@@ -376,6 +416,13 @@ def repair_shape(
     """Return a best-effort repaired copy and whether search timed out."""
     started = time.monotonic()
     current = copy.deepcopy(shape)
+    if cancel_event is not None and cancel_event.is_set():
+        return current, True
+    merged = _merge_close_vertices(current, tolerance)
+    if len(merged.vs) < len(current.vs):
+        current = merged
+        if progress_callback is not None:
+            progress_callback(analyze_shape(current))
     current_analysis = analyze_shape(current)
     timed_out = False
     while True:
