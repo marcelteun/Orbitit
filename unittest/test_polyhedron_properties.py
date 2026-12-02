@@ -133,6 +133,31 @@ class TestAnalyzeShape(unittest.TestCase):
 
         self.assertLess(error, 1e-8)
 
+    def test_d3xi_reports_an_orthogonal_half_turn_axis(self):
+        with (Path(__file__).parent.parent / "out" / "triangles_d3xi_off_pos.off").open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )[0]
+
+        self.assertEqual(result.name, "D3xI")
+        self.assertTrue(any("3-fold axis" in line for line in result.generators))
+        self.assertTrue(any("2-fold axis" in line for line in result.generators))
+
+        shape.orientation = result.alignment * shape.orientation
+        third_turn = geomtypes.Rot3(
+            axis=[0, 0, 1],
+            angle=2 * 3.141592653589793 / 3,
+        )
+        vertices = [shape.orientation * vertex for vertex in shape.vs]
+        error = max(
+            min((third_turn * vertex - other).norm() for other in vertices)
+            for vertex in vertices
+        )
+        self.assertLess(error, 1e-8)
+
     def test_unused_vertex_is_reported_separately_from_used_vertices(self):
         shape = _tetrahedron()
         shape.vs.append(geomtypes.Vec3([10, 11, 12]))

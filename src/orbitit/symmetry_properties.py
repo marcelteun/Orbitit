@@ -327,12 +327,16 @@ def _alignment_matrix(transforms, name, tolerance):
         if name.startswith("D"):
             candidates = [
                 axis for axis in axes.get(2, [])
-                if order == 2 and abs(np.dot(axis, n_axis)) <= tolerance * 10
+                if abs(np.dot(axis, n_axis)) <= tolerance * 10
             ]
             if not candidates:
                 return None
+            target = _frame(
+                np.array([0.0, 0.0, 1.0]),
+                np.array([1.0, 0.0, 0.0]),
+            )
             candidates = [
-                np.eye(3) @ _frame(n_axis * n_sign, axis * axis_sign).T
+                target @ _frame(n_axis * n_sign, axis * axis_sign).T
                 for axis in candidates
                 for n_sign in (-1, 1)
                 for axis_sign in (-1, 1)
@@ -416,6 +420,23 @@ def _generators(transforms, name, tolerance):
         if pair is not None:
             generators.extend(
                 f"4-fold axis {_format_vector(axis)}" for axis in pair
+            )
+    elif name.startswith("D"):
+        order = max(by_order)
+        n_axis = by_order[order][0]
+        generators.append(
+            f"{order}-fold axis {_format_vector(n_axis)}"
+        )
+        half_turn = next(
+            (
+                axis for axis in by_order.get(2, [])
+                if abs(np.dot(axis, n_axis)) <= tolerance * 10
+            ),
+            None,
+        )
+        if half_turn is not None:
+            generators.append(
+                f"2-fold axis {_format_vector(half_turn)}"
             )
     elif by_order:
         order = max(by_order)
