@@ -8,6 +8,8 @@ import math
 
 import numpy as np
 
+from orbitit import geomtypes, isometry
+
 
 @dataclass(frozen=True)
 class SymmetryResult:
@@ -16,6 +18,7 @@ class SymmetryResult:
     name: str
     order: int
     generators: tuple[str, ...]
+    alignment: object = None
 
     def format(self, label):
         lines = [f"{label}: {self.name} (order {self.order})"]
@@ -71,6 +74,14 @@ def _matrix_order(matrix, tolerance):
 
 def _same_matrix(left, right, tolerance):
     return np.max(np.abs(left - right)) <= tolerance
+
+
+def _unique_axes(axes, tolerance):
+    result = []
+    for axis in axes:
+        if not any(np.max(np.abs(axis - other)) <= tolerance for other in result):
+            result.append(axis)
+    return result
 
 
 def _find_transforms(points, tolerance):
@@ -186,6 +197,189 @@ def _format_vector(vector):
     return "(" + ", ".join(f"{value:.3g}" for value in vector) + ")"
 
 
+def _frame(first, second):
+    first = first / np.linalg.norm(first)
+    second = second - first * np.dot(first, second)
+    second = second / np.linalg.norm(second)
+    return np.column_stack((first, second, np.cross(first, second)))
+
+
+def _best_alignment(candidates, tolerance):
+    candidates = [
+        matrix for matrix in candidates
+        if np.linalg.det(matrix) > 0
+    ]
+    if not candidates:
+        return None
+    result = min(
+        candidates,
+        key=lambda matrix: abs(math.atan2(
+            np.linalg.norm([matrix[2, 1] - matrix[1, 2],
+                            matrix[0, 2] - matrix[2, 0],
+                            matrix[1, 0] - matrix[0, 1]]),
+            np.trace(matrix) - 1,
+        )),
+    )
+    if np.max(np.abs(result - np.eye(3))) <= tolerance * 10:
+        return None
+    return result
+
+
+def _standard_group_matrices(name):
+    group = isometry.A5xI() if "xI" in name else isometry.A5()
+    return [np.array(transform.matrix(), dtype=float) for transform in group]
+
+
+def _group_alignment(candidates, transforms, name, tolerance):
+    standard = _standard_group_matrices(name)
+    standard_keys = {
+        tuple(np.round(matrix, 7).ravel())
+        for matrix in standard
+    }
+    matching = []
+    for candidate in candidates:
+        if all(
+            tuple(np.round(candidate @ transform @ candidate.T, 7).ravel())
+            in standard_keys
+            for transform in transforms
+        ):
+            matching.append(candidate)
+    return _best_alignment(matching, tolerance)
+
+
+def _alignment_matrix(transforms, name, tolerance):
+    direct = [
+        matrix for matrix in transforms
+        if np.linalg.det(matrix) > 0
+    ]
+    axes = {}
+    for matrix in direct:
+        order = _matrix_order(matrix, tolerance * 10)
+        if order > 1:
+            axis = _axis(matrix)
+            if axis is not None:
+                axes.setdefault(order, []).append(axis)
+    axes = {
+        order: _unique_axes(order_axes, tolerance * 10)
+        for order, order_axes in axes.items()
+    }
+
+    if "A5" in name:
+        if 3 not in axes or 5 not in axes:
+            return None
+        phi = (1 + math.sqrt(5)) / 2
+        target = _frame(
+            np.array([1.0, 1.0, 1.0]),
+            np.array([0.0, phi, 1.0]),
+        )
+        target_dot = abs(np.dot(
+            np.array([1.0, 1.0, 1.0]) / math.sqrt(3),
+            np.array([0.0, phi, 1.0]) / math.sqrt(phi * phi + 1),
+        ))
+        candidates = [
+            target @ _frame(source_three * source_three_sign,
+                            source_five * source_five_sign).T
+            for source_three in axes[3]
+            for source_five in axes[5]
+            for source_three_sign in (-1, 1)
+            for source_five_sign in (-1, 1)
+            if abs(
+                abs(np.dot(source_three, source_five))
+                - target_dot
+            ) <= 1e-3
+        ]
+        return _group_alignment(candidates, transforms, name, tolerance)
+    elif "S4" in name and "A4" not in name:
+        candidates = axes.get(4, [])
+        if len(candidates) < 2:
+            return None
+        return _best_alignment(
+            [
+                np.eye(3) @ _frame(first * first_sign, second * second_sign).T
+                for first in candidates
+                for second in candidates
+                if abs(np.dot(first, second)) <= tolerance * 10
+                for first_sign in (-1, 1)
+                for second_sign in (-1, 1)
+            ],
+            tolerance,
+        )
+    elif "A4" in name:
+        candidates = axes.get(2, [])
+        if len(candidates) < 2:
+            return None
+        return _best_alignment(
+            [
+                np.eye(3) @ _frame(first * first_sign, second * second_sign).T
+                for first in candidates
+                for second in candidates
+                if abs(np.dot(first, second)) <= tolerance * 10
+                for first_sign in (-1, 1)
+                for second_sign in (-1, 1)
+            ],
+            tolerance,
+        )
+    else:
+        proper_orders = sorted(axes)
+        if not proper_orders:
+            return None
+        n_axis = axes[max(proper_orders)][0]
+        if name.startswith("D"):
+            candidates = [
+                axis for axis in axes.get(2, [])
+                if order == 2 and abs(np.dot(axis, n_axis)) <= tolerance * 10
+            ]
+            if not candidates:
+                return None
+            candidates = [
+                np.eye(3) @ _frame(n_axis * n_sign, axis * axis_sign).T
+                for axis in candidates
+                for n_sign in (-1, 1)
+                for axis_sign in (-1, 1)
+            ]
+            return _best_alignment(candidates, tolerance)
+        else:
+            candidates = [
+                _frame(
+                    np.array([0.0, 0.0, 1.0]),
+                    np.array([1.0, 0.0, 0.0]),
+                ) @ _frame(n_axis * sign, np.array([1.0, 0.0, 0.0])).T
+                for sign in (-1, 1)
+            ]
+            return _best_alignment(candidates, tolerance)
+
+
+def _rot3_from_matrix(matrix):
+    """Return a proper rotation transform for a 3x3 rotation matrix."""
+    trace = np.trace(matrix)
+    if trace > 0:
+        scale = 2 * math.sqrt(trace + 1)
+        quaternion = [
+            0.25 * scale,
+            (matrix[2, 1] - matrix[1, 2]) / scale,
+            (matrix[0, 2] - matrix[2, 0]) / scale,
+            (matrix[1, 0] - matrix[0, 1]) / scale,
+        ]
+    else:
+        diagonal = np.diag(matrix)
+        index = int(np.argmax(diagonal))
+        next_index = (index + 1) % 3
+        last_index = (index + 2) % 3
+        scale = 2 * math.sqrt(
+            max(1 + matrix[index, index] - diagonal[next_index] - diagonal[last_index], 0)
+        )
+        vector = np.zeros(3)
+        vector[index] = scale / 4
+        vector[next_index] = (
+            matrix[next_index, index] + matrix[index, next_index]
+        ) / scale
+        vector[last_index] = (
+            matrix[last_index, index] + matrix[index, last_index]
+        ) / scale
+        quaternion = [scale / 4, *vector]
+    return geomtypes.Rot3(quat=geomtypes.Quat(quaternion))
+
+
 def _generators(transforms, name, tolerance):
     direct = [
         matrix for matrix in transforms
@@ -194,24 +388,39 @@ def _generators(transforms, name, tolerance):
     by_order = {}
     for matrix in direct:
         order = _matrix_order(matrix, tolerance * 10)
-        by_order.setdefault(order, matrix)
+        axis = _axis(matrix)
+        if axis is not None:
+            by_order.setdefault(order, []).append(axis)
+    by_order = {
+        order: _unique_axes(axes, tolerance * 10)
+        for order, axes in by_order.items()
+    }
     generators = []
     if "A5" in name:
         for order in (3, 5):
             if order in by_order:
                 generators.append(
-                    f"{order}-fold axis {_format_vector(_axis(by_order[order]))}"
+                    f"{order}-fold axis {_format_vector(by_order[order][0])}"
                 )
     elif "S4" in name and "A4" not in name:
-        for order in (4,):
-            if order in by_order:
-                generators.append(
-                    f"{order}-fold axis {_format_vector(_axis(by_order[order]))}"
-                )
+        axes = by_order.get(4, [])
+        pair = next(
+            (
+                (first, second)
+                for index, first in enumerate(axes)
+                for second in axes[index + 1:]
+                if abs(np.dot(first, second)) <= tolerance * 10
+            ),
+            None,
+        )
+        if pair is not None:
+            generators.extend(
+                f"4-fold axis {_format_vector(axis)}" for axis in pair
+            )
     elif by_order:
         order = max(by_order)
         generators.append(
-            f"{order}-fold axis {_format_vector(_axis(by_order[order]))}"
+            f"{order}-fold axis {_format_vector(by_order[order][0])}"
         )
     if "xI" in name:
         generators.append("central inversion")
@@ -241,6 +450,9 @@ def _result(points, tolerance):
         name,
         len(transforms),
         _generators(transforms, name, tolerance),
+        _rot3_from_matrix(alignment)
+        if (alignment := _alignment_matrix(transforms, name, tolerance)) is not None
+        else None,
     )
 
 

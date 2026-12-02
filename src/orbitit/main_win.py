@@ -948,6 +948,10 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self.repair_button = wx.Button(properties_panel, label="Try to repair")
         self.repair_button.Bind(wx.EVT_BUTTON, self.on_repair_button)
         actions.Add(self.repair_button, 0, wx.RIGHT, 5)
+        self.align_button = wx.Button(properties_panel, label="Align to symmetry")
+        self.align_button.Bind(wx.EVT_BUTTON, self.on_align_to_symmetry)
+        self.align_button.Disable()
+        actions.Add(self.align_button, 0, wx.RIGHT, 5)
         self.compare = wx.CheckBox(properties_panel, label="Show original")
         self.compare.Bind(wx.EVT_CHECKBOX, self.on_compare)
         self.compare.Hide()
@@ -1160,6 +1164,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
             self.details.SetValue("No shape is selected.")
             self.remove_unused_button.Disable()
             self.repair_button.Disable()
+            self.align_button.Disable()
             return
         if isinstance(shape, geom_3d.CompoundShape):
             self.details.SetValue(
@@ -1168,6 +1173,7 @@ class PolyhedronPropertiesWindow(wx.Frame):
             )
             self.remove_unused_button.Disable()
             self.repair_button.Disable()
+            self.align_button.Disable()
             return
         analysis = polyhedron_properties.analyze_shape(shape)
         lines = [
@@ -1198,6 +1204,8 @@ class PolyhedronPropertiesWindow(wx.Frame):
         if analysis.unused_vertices:
             lines.extend(symmetry[1].format("Vertex symmetry (used vertices)"))
         lines.extend(symmetry[2].format("Face symmetry"))
+        alignment_result = symmetry[1] if analysis.unused_vertices else symmetry[0]
+        self.align_button.Enable(alignment_result.alignment is not None)
         for index, shell in enumerate(analysis.shells, start=1):
             if shell.euler_characteristic is not None:
                 lines.append(
@@ -1226,6 +1234,22 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self._working_shape = self._replace_path(self._working_shape, path, replacement)
         self._set_canvas_shape(self._working_shape)
         self._populate_tree()
+        self._refresh_selected(path)
+
+    def on_align_to_symmetry(self, _event):
+        shape, path = self._selected_leaf()
+        if shape is None:
+            return
+        symmetry = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+        analysis = polyhedron_properties.analyze_shape(shape)
+        alignment_result = symmetry[1] if analysis.unused_vertices else symmetry[0]
+        if alignment_result.alignment is None:
+            return
+        shape.orientation = alignment_result.alignment * shape.orientation
+        self._set_canvas_shape(self._working_shape)
         self._refresh_selected(path)
 
     def on_repair(self, _event, time_limit=polyhedron_properties.DEFAULT_REPAIR_TIME_LIMIT):

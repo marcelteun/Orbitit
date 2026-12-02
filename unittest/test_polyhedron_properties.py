@@ -51,6 +51,28 @@ class TestAnalyzeShape(unittest.TestCase):
 
         self.assertEqual(result[0].name, "S4xI")
         self.assertEqual(result[0].order, 48)
+        self.assertEqual(
+            len([line for line in result[0].generators if "4-fold axis" in line]),
+            2,
+        )
+
+    def test_rotated_cube_has_a_default_orientation_alignment(self):
+        with (Path(__file__).parent.parent / "out" / "cube_by_squares.off").open() as fd:
+            shape = geom_3d.read_off_file(fd)
+        shape.orientation = geomtypes.Rot3(axis=[1, 2, 3], angle=0.4)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+
+        self.assertIsNotNone(result[0].alignment)
+        shape.orientation = result[0].alignment * shape.orientation
+        aligned = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+        self.assertIsNone(aligned[0].alignment)
 
     def test_noble_fixture_reports_icosahedral_vertex_symmetry(self):
         shape = base.Orbitit.from_json_file(
@@ -86,6 +108,30 @@ class TestAnalyzeShape(unittest.TestCase):
 
         self.assertEqual(result[2].name, "A5")
         self.assertEqual(result[2].order, 60)
+
+    def test_ih_alignment_places_a_two_fold_axis_on_z(self):
+        with (
+            Path(__file__).parent.parent
+            / "out"
+            / "noble"
+            / "off"
+            / "Ih-6-60-180-60-W7892-(tD-2.1).off"
+        ).open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )[0]
+        shape.orientation = result.alignment * shape.orientation
+        half_turn = geomtypes.Rot3(axis=[0, 0, 1], angle=3.141592653589793)
+        vertices = [shape.orientation * vertex for vertex in shape.vs]
+        error = max(
+            min((half_turn * vertex - other).norm() for other in vertices)
+            for vertex in vertices
+        )
+
+        self.assertLess(error, 1e-8)
 
     def test_unused_vertex_is_reported_separately_from_used_vertices(self):
         shape = _tetrahedron()
