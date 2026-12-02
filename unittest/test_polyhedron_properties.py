@@ -70,6 +70,23 @@ class TestAnalyzeShape(unittest.TestCase):
         self.assertEqual(result[0].name, "A5")
         self.assertEqual(result[0].order, 60)
 
+    def test_noble_off_fixture_reports_icosahedral_face_symmetry(self):
+        with (
+            Path(__file__).parent.parent
+            / "out"
+            / "noble"
+            / "test_Second_noble_kipravogrammic_hexecontahedron.off"
+        ).open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )
+
+        self.assertEqual(result[2].name, "A5")
+        self.assertEqual(result[2].order, 60)
+
     def test_unused_vertex_is_reported_separately_from_used_vertices(self):
         shape = _tetrahedron()
         shape.vs.append(geomtypes.Vec3([10, 11, 12]))

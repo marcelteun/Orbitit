@@ -273,7 +273,7 @@ def _face_result(vertices, faces, tolerance):
     points = _unique_points(vertices - center, tolerance)
     transforms = _find_transforms(points, tolerance)
     keys = Counter(
-        tuple(sorted(tuple(np.round((point - center) / tolerance, 3)) for point in face))
+        tuple(sorted(tuple(np.round((point - center) / tolerance, 1)) for point in face))
         for face in faces
     )
     preserving = []
@@ -284,7 +284,7 @@ def _face_result(vertices, faces, tolerance):
                 center + matrix @ (point - center) for point in face
             ]
             transformed[tuple(sorted(tuple(np.round(
-                (point - center) / tolerance, 3
+                (point - center) / tolerance, 1
             )) for point in transformed_face))] += 1
         if transformed == keys:
             preserving.append(matrix)
