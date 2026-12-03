@@ -158,6 +158,18 @@ class TestAnalyzeShape(unittest.TestCase):
         )
         self.assertLess(error, 1e-8)
 
+    def test_planar_d3c3_fixture_reports_d3c3(self):
+        with (Path(__file__).parent.parent / "out" / "triangles_d3c3_off_pos.off").open() as fd:
+            shape = geom_3d.read_off_file(fd)
+
+        result = symmetry_properties.analyze_symmetry(
+            shape,
+            polyhedron_properties.default_tolerance(shape),
+        )[0]
+
+        self.assertEqual(result.name, "D3C3")
+        self.assertEqual(result.order, 6)
+
     def test_unused_vertex_is_reported_separately_from_used_vertices(self):
         shape = _tetrahedron()
         shape.vs.append(geomtypes.Vec3([10, 11, 12]))

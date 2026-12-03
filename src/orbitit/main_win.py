@@ -1151,6 +1151,29 @@ class PolyhedronPropertiesWindow(wx.Frame):
             return None, path
         return shape, path
 
+    @staticmethod
+    def _alignment_shape(shape):
+        if isinstance(shape, geom_3d.CompoundShape):
+            return shape.simple_shape
+        return shape
+
+    @staticmethod
+    def _apply_alignment(shape, alignment):
+        if isinstance(shape, geom_3d.CompoundShape):
+            for child in shape.shapes:
+                PolyhedronPropertiesWindow._apply_alignment(child, alignment)
+        else:
+            shape.orientation = alignment * shape.orientation
+
+    def _alignment_for_shape(self, shape):
+        analysis_shape = self._alignment_shape(shape)
+        symmetry = symmetry_properties.analyze_symmetry(
+            analysis_shape,
+            polyhedron_properties.default_tolerance(analysis_shape),
+        )
+        analysis = polyhedron_properties.analyze_shape(analysis_shape)
+        return symmetry[1] if analysis.unused_vertices else symmetry[0]
+
     def _set_status(self, label, value):
         if value is None:
             result = "Indeterminate"
@@ -1173,7 +1196,9 @@ class PolyhedronPropertiesWindow(wx.Frame):
             )
             self.remove_unused_button.Disable()
             self.repair_button.Disable()
-            self.align_button.Disable()
+            self.align_button.Enable(
+                self._alignment_for_shape(shape).alignment is not None
+            )
             return
         analysis = polyhedron_properties.analyze_shape(shape)
         lines = [
@@ -1237,18 +1262,13 @@ class PolyhedronPropertiesWindow(wx.Frame):
         self._refresh_selected(path)
 
     def on_align_to_symmetry(self, _event):
-        shape, path = self._selected_leaf()
-        if shape is None:
+        _, selected_shape, path = self._selected_shape()
+        if selected_shape is None:
             return
-        symmetry = symmetry_properties.analyze_symmetry(
-            shape,
-            polyhedron_properties.default_tolerance(shape),
-        )
-        analysis = polyhedron_properties.analyze_shape(shape)
-        alignment_result = symmetry[1] if analysis.unused_vertices else symmetry[0]
+        alignment_result = self._alignment_for_shape(selected_shape)
         if alignment_result.alignment is None:
             return
-        shape.orientation = alignment_result.alignment * shape.orientation
+        self._apply_alignment(selected_shape, alignment_result.alignment)
         self._set_canvas_shape(self._working_shape)
         self._refresh_selected(path)
 

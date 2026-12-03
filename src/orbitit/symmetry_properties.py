@@ -76,6 +76,66 @@ def _same_matrix(left, right, tolerance):
     return np.max(np.abs(left - right)) <= tolerance
 
 
+def _find_planar_transforms(points, tolerance):
+    """Enumerate orthogonal maps preserving a point set in one plane."""
+    _, singular_values, basis_vectors = np.linalg.svd(points, full_matrices=False)
+    if singular_values[1] <= tolerance:
+        return [np.eye(3)]
+    basis = basis_vectors[:2].T
+    normal = np.cross(basis[:, 0], basis[:, 1])
+    coordinates = points @ basis
+    distances = ((coordinates[:, None] - coordinates[None, :]) ** 2).sum(axis=2)
+    first = int(np.argmax((coordinates * coordinates).sum(axis=1)))
+    second = int(
+        np.argmax(
+            np.abs(
+                coordinates[:, 0] * coordinates[first, 1]
+                - coordinates[:, 1] * coordinates[first, 0]
+            )
+        )
+    )
+    source = np.stack([coordinates[first], coordinates[second]], axis=1)
+    if abs(np.linalg.det(source)) <= tolerance:
+        return [np.eye(3)]
+
+    squared_tolerance = max(tolerance * tolerance * 4, 1e-14)
+    transforms = []
+    norm = (coordinates * coordinates).sum(axis=1)
+    first_candidates = np.flatnonzero(
+        np.abs(norm - norm[first]) <= squared_tolerance
+    )
+    for target_first in first_candidates:
+        second_candidates = np.flatnonzero(
+            np.abs(distances[target_first] - distances[first, second])
+            <= squared_tolerance
+        )
+        for target_second in second_candidates:
+            target = np.stack(
+                [
+                    coordinates[target_first],
+                    coordinates[target_second],
+                ],
+                axis=1,
+            )
+            try:
+                matrix_2d = target @ np.linalg.inv(source)
+            except np.linalg.LinAlgError:
+                continue
+            if np.max(np.abs(matrix_2d.T @ matrix_2d - np.eye(2))) > tolerance * 10:
+                continue
+            mapped = coordinates @ matrix_2d.T
+            nearest = np.min(
+                ((mapped[:, None] - coordinates[None]) ** 2).sum(axis=2),
+                axis=1,
+            )
+            if np.max(nearest) > squared_tolerance:
+                continue
+            matrix = basis @ matrix_2d @ basis.T + np.outer(normal, normal)
+            if not any(_same_matrix(matrix, old, tolerance * 10) for old in transforms):
+                transforms.append(matrix)
+    return transforms or [np.eye(3)]
+
+
 def _unique_axes(axes, tolerance):
     result = []
     for axis in axes:
@@ -90,6 +150,9 @@ def _find_transforms(points, tolerance):
         return [np.eye(3)]
     if len(points) < 3:
         return [np.eye(3)]
+    _, singular_values, _ = np.linalg.svd(points, full_matrices=False)
+    if singular_values[2] <= tolerance * 10:
+        return _find_planar_transforms(points, tolerance)
 
     distances = ((points[:, None] - points[None, :]) ** 2).sum(axis=2)
     first = int(np.argmax((points * points).sum(axis=1)))
@@ -186,10 +249,10 @@ def _family_name(transforms, tolerance):
             if np.linalg.det(matrix) < 0
         ]
         if improper_orders and all(order == 2 for order in improper_orders):
-            return f"DnCn (n={maximum})"
-        return f"C2nCn (n={maximum})"
+            return f"D{maximum}C{maximum}"
+        return f"C{2 * maximum}C{maximum}"
     if base.startswith("D"):
-        return f"D2nDn (n={maximum})"
+        return f"D{2 * maximum}D{maximum}"
     return base
 
 
@@ -329,7 +392,18 @@ def _alignment_matrix(transforms, name, tolerance):
                 axis for axis in axes.get(2, [])
                 if abs(np.dot(axis, n_axis)) <= tolerance * 10
             ]
-            if not candidates:
+            if candidates:
+                secondary_axes = candidates
+            else:
+                secondary_axes = [
+                    normal for matrix in transforms
+                    if np.linalg.det(matrix) < 0
+                    and _matrix_order(matrix, tolerance * 10) == 2
+                    for normal in [_negative_axis(matrix)]
+                    if normal is not None
+                    and abs(np.dot(normal, n_axis)) <= tolerance * 10
+                ]
+            if not secondary_axes:
                 return None
             target = _frame(
                 np.array([0.0, 0.0, 1.0]),
@@ -337,7 +411,7 @@ def _alignment_matrix(transforms, name, tolerance):
             )
             candidates = [
                 target @ _frame(n_axis * n_sign, axis * axis_sign).T
-                for axis in candidates
+                for axis in secondary_axes
                 for n_sign in (-1, 1)
                 for axis_sign in (-1, 1)
             ]
@@ -463,8 +537,8 @@ def _generators(transforms, name, tolerance):
 
 
 def _result(points, tolerance):
-    centered = points - points.mean(axis=0)
-    centered = _unique_points(centered, tolerance)
+    unique = _unique_points(points, tolerance)
+    centered = unique - unique.mean(axis=0)
     transforms = _find_transforms(centered, tolerance)
     name = _family_name(transforms, tolerance)
     return SymmetryResult(
@@ -502,8 +576,9 @@ def analyze_symmetry(shape, tolerance):
 
 
 def _face_result(vertices, faces, tolerance):
-    center = vertices.mean(axis=0)
-    points = _unique_points(vertices - center, tolerance)
+    unique_vertices = _unique_points(vertices, tolerance)
+    center = unique_vertices.mean(axis=0)
+    points = unique_vertices - center
     transforms = _find_transforms(points, tolerance)
     keys = Counter(
         tuple(sorted(tuple(np.round((point - center) / tolerance, 1)) for point in face))
