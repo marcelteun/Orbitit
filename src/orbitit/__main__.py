@@ -172,9 +172,11 @@ class Canvas3DScene(Scenes3D.Interactive3DCanvas):
         GL.glLightfv(GL.GL_LIGHT0, GL.GL_SPECULAR, light_specular)
         GL.glEnable(GL.GL_LIGHT0)
 
-        light_pos = [-30.0, 0.0, -20.0, 0.0]
+        # Use a matching light from the opposite direction so opposite
+        # normals receive the same total diffuse contribution.
+        light_pos = [-10.0, 30.0, 20.0, 0.0]
         light_ambient = [0.0, 0.0, 0.0, 1.0]
-        light_diffuse = [0.08, 0.08, 0.08, 1.0]
+        light_diffuse = [0.5, 0.5, 0.5, 1.0]
         light_specular = [0.0, 0.0, 0.0, 1.0]
         GL.glLightfv(GL.GL_LIGHT1, GL.GL_POSITION, light_pos)
         GL.glLightfv(GL.GL_LIGHT1, GL.GL_AMBIENT, light_ambient)
@@ -185,7 +187,9 @@ class Canvas3DScene(Scenes3D.Interactive3DCanvas):
         GL.glEnable(GL.GL_COLOR_MATERIAL)
         GL.glEnable(GL.GL_LIGHTING)
         GL.glEnable(GL.GL_DEPTH_TEST)
-        GL.glLightModeli(GL.GL_LIGHT_MODEL_TWO_SIDE, GL.GL_TRUE)
+        # Keep the supplied normal for both sides.  Reversing it for back
+        # faces would make reflected faces receive different lighting.
+        GL.glLightModeli(GL.GL_LIGHT_MODEL_TWO_SIDE, GL.GL_FALSE)
         GL.glLightModelfv(GL.GL_LIGHT_MODEL_AMBIENT, [0.2, 0.2, 0.2, 1.0])
         GL.glClearColor(
             self.bg_col[0] / 255, self.bg_col[1] / 255, self.bg_col[2] / 255, 0
